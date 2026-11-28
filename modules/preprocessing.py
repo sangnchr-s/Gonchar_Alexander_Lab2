@@ -2,6 +2,8 @@
 
 import numpy as np
 import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.utils.validation import check_is_fitted
 
 
 MEASUREMENTS = [
@@ -59,3 +61,20 @@ def prepare_features(raw, *, correct_total_area=False, correct_metro_distance=Fa
     features["log_metro_distance"] = np.log1p(metro)
     features["log_total_area"] = np.log1p(total)
     return features.drop(columns="total_area")
+
+
+class DistrictAreaInteractions(TransformerMixin, BaseEstimator):
+    """Добавить логарифм площади отдельно для каждого известного района."""
+
+    def fit(self, X, y=None):
+        self.districts_ = sorted(X["district"].dropna().unique())
+        self.log_area_median_ = X["log_total_area"].median()
+        return self
+
+    def transform(self, X):
+        check_is_fitted(self, ["districts_", "log_area_median_"])
+        area = X["log_total_area"].fillna(self.log_area_median_)
+        features = X.copy()
+        for district in self.districts_:
+            features[f"log_area_x_{district}"] = area.where(X["district"].eq(district), 0.0)
+        return features
