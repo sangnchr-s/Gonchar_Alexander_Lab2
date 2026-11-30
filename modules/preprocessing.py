@@ -14,6 +14,7 @@ MEASUREMENTS = [
 ]
 CATEGORIES = ["district", "house_type", "renovation", "furniture", "parking", "seller_type"]
 AREA_RATIO_LIMIT = 4.0
+AREA_LIMIT_M2 = 200.0
 METRO_DISTANCE_LIMIT_M = 15_000
 DISTRICT_ALIASES = {
     "cоветский": "советский", "cеверный": "северный",
@@ -24,7 +25,8 @@ DISTRICT_ALIASES = {
 }
 
 
-def prepare_features(raw, *, correct_total_area=False, correct_metro_distance=False):
+def prepare_features(raw, *, correct_total_area=False, correct_metro_distance=False,
+                     add_floor_position=False):
     """Преобразовать одно или несколько сырых объявлений по одинаковым правилам."""
     features = raw[MEASUREMENTS].apply(pd.to_numeric, errors="coerce").astype(float)
     for column in CATEGORIES:
@@ -43,11 +45,17 @@ def prepare_features(raw, *, correct_total_area=False, correct_metro_distance=Fa
     features["building_age"] = age.where(age >= 0)
     features.loc[features["floor"] > features["floors_total"], "floor"] = np.nan
 
+    if add_floor_position:
+        floor, floors_total = features["floor"], features["floors_total"]
+        features["is_first_floor"] = floor.eq(1).astype(int)
+        features["is_last_floor"] = (floor.eq(floors_total) & floors_total.gt(1)).astype(int)
+
     total = features["total_area"].where(features["total_area"] > 0)
     living = features["living_area"]
     if correct_total_area:
         area_ratio = total / living.where(living > 0)
-        total = total.mask(area_ratio.gt(AREA_RATIO_LIMIT), total / 10)
+        inflated = area_ratio.gt(AREA_RATIO_LIMIT) | (living.isna() & total.gt(AREA_LIMIT_M2))
+        total = total.mask(inflated, total / 10)
     kitchen = features["kitchen_area"]
     features["area_conflict"] = ((living > total) | (kitchen > total) |
                                  (living + kitchen > total)).astype(int)
@@ -57,7 +65,7 @@ def prepare_features(raw, *, correct_total_area=False, correct_metro_distance=Fa
     metro = features.pop("metro_distance_m")
     metro = metro.where(metro >= 0)
     if correct_metro_distance:
-        metro = metro.mask(metro.gt(METRO_DISTANCE_LIMIT_M), metro / 10)
+        metro = metro.mask(metro.gt(METRO_DISTANCE_LIMIT_M))
     features["log_metro_distance"] = np.log1p(metro)
     features["log_total_area"] = np.log1p(total)
     return features.drop(columns="total_area")
